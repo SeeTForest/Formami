@@ -87,6 +87,7 @@ const pageProps = {
   entry_channel: 'referral',
   page_key: 'guide',
   game_available: true,
+  scrolled: false,
 };
 const roundProps = {
   ...common,
@@ -100,6 +101,13 @@ const roundProps = {
   duration_ms: 500,
   completed: false,
   reason: 'hidden',
+  start_kind: 'default',
+  initial_scheme: 'felt-piano',
+  initial_muted: false,
+  scheme_changes: 0,
+  mute_changes: 0,
+  chord_size: 0,
+  guide_opened: false,
   sound_scheme: 'felt-piano',
   muted: false,
 };

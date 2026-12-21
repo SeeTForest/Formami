@@ -24,7 +24,7 @@ export const telemetrySchemas = {
       ...snapshot,
       visible_ms: duration,
       active_ms: duration,
-      depth_pct: z.number().min(0).max(100),
+      depth_pct: z.number().int().min(0).max(100),
       zoom_count: count.optional(),
       drag_count: count.optional(),
       entry_domain: z
@@ -38,9 +38,9 @@ export const telemetrySchemas = {
         .enum(['unknown', 'referral', 'internal', 'organic', 'social', 'email', 'paid', 'other'])
         .optional(),
       previous_key: key.optional(),
-      page_key: key.optional(),
-      game_available: z.boolean().optional(),
-      scrolled: z.boolean().optional(),
+      page_key: key,
+      game_available: z.boolean(),
+      scrolled: z.boolean(),
     })
     .refine(v => v.active_ms <= v.visible_ms),
   game_round_summary: z
@@ -48,7 +48,7 @@ export const telemetrySchemas = {
       ...snapshot,
       round_id: uuid,
       mode: z.enum(['black-hole', 'urchin']),
-      start_kind: z.enum(['default', 'selected']).optional(),
+      start_kind: z.enum(['default', 'selected']),
       scope: z.enum(['full', 'recent', 'filtered']),
       total: count,
       cleared: count,
@@ -67,12 +67,12 @@ export const telemetrySchemas = {
       ]),
       sound_scheme: sound,
       muted: z.boolean(),
-      initial_scheme: sound.optional(),
-      initial_muted: z.boolean().optional(),
-      scheme_changes: count.optional(),
-      mute_changes: count.optional(),
-      chord_size: count.optional(),
-      guide_opened: z.boolean().optional(),
+      initial_scheme: sound,
+      initial_muted: z.boolean(),
+      scheme_changes: count,
+      mute_changes: count,
+      chord_size: z.number().int().min(0).max(3),
+      guide_opened: z.boolean(),
     })
     .refine(
       v =>
@@ -224,8 +224,11 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
   const all = [...latest.values()].sort(
     (a, b) => a.eventName.localeCompare(b.eventName) || a.eventId.localeCompare(b.eventId),
   );
+  const pageGroup = (p: Record<string, unknown>) => `${p.run_id || ''}|${p.page_id}`;
   const pages = new Map(
-    all.filter(r => r.eventName === 'page_summary').map(r => [r.properties.page_id, r.properties]),
+    all
+      .filter(r => r.eventName === 'page_summary')
+      .map(r => [pageGroup(r.properties), r.properties]),
   );
   const rounds = all.filter(r => r.eventName === 'game_round_summary');
   const perPage = new Map<
@@ -234,9 +237,9 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
   >();
   for (const row of rounds) {
     const p = row.properties;
-    const id = p.page_id as string;
+    const id = pageGroup(p);
     const item = perPage.get(id) || {
-      pageId: id,
+      pageId: p.page_id as string,
       rounds: 0,
       completedViews: 0,
       completedFullGraphs: 0,
@@ -255,7 +258,8 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
   const visits = new Map<string, { exposed: boolean; rounds: number; completed: number }>();
   for (const row of all) {
     if (!row.visitId) continue;
-    const v = visits.get(row.visitId) || { exposed: false, rounds: 0, completed: 0 };
+    const visitKey = `${row.properties.run_id || ''}|${row.visitId}`;
+    const v = visits.get(visitKey) || { exposed: false, rounds: 0, completed: 0 };
     if (row.eventName === 'page_summary' && row.properties.game_available === true)
       v.exposed = true;
     if (row.eventName === 'game_round_summary') {
@@ -267,7 +271,7 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
       )
         v.completed++;
     }
-    visits.set(row.visitId, v);
+    visits.set(visitKey, v);
   }
   const byVisit = [...visits.values()];
   const data = all.slice(options.offset, options.offset + options.limit).map(row => ({
@@ -275,11 +279,11 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
     eventName: row.eventName,
     properties: row.properties,
     createdAt: new Date(row.createdAt).toISOString(),
-    roundCounts: perPage.get(row.properties.page_id as string) || null,
+    roundCounts: perPage.get(pageGroup(row.properties)) || null,
     attribution: {
-      entryDomain: pages.get(row.properties.page_id)?.entry_domain || 'unknown',
-      entryChannel: pages.get(row.properties.page_id)?.entry_channel || 'unknown',
-      pageKey: pages.get(row.properties.page_id)?.page_key || null,
+      entryDomain: pages.get(pageGroup(row.properties))?.entry_domain || 'unknown',
+      entryChannel: pages.get(pageGroup(row.properties))?.entry_channel || 'unknown',
+      pageKey: pages.get(pageGroup(row.properties))?.page_key || null,
     },
     ...(row.eventName === 'game_round_summary'
       ? { progressPct: (Number(row.properties.cleared) / Number(row.properties.total)) * 100 }

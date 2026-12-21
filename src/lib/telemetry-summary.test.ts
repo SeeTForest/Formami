@@ -23,6 +23,13 @@ const game = (id: string, seq: number, cleared: number, extra = {}) => ({
     sound_scheme: 'handpan',
     muted: false,
     synthetic: false,
+    start_kind: 'default',
+    initial_scheme: 'handpan',
+    initial_muted: false,
+    scheme_changes: 0,
+    mute_changes: 0,
+    chord_size: 0,
+    guide_opened: false,
     ...extra,
   },
 });
@@ -119,6 +126,7 @@ test('page attribution joins by ephemeral page; missing page stays unknown', () 
       entry_channel: 'referral',
       page_key: 'zh:home',
       game_available: true,
+      scrolled: false,
     },
   };
   const result = summarizeTelemetry([row, game('a', 1, 1)], opts);
@@ -152,4 +160,86 @@ test('existing visit grouping spans pages without leaking visit IDs and access t
   expect(result.totals.visitsWithTwoFullClears).toBe(1);
   expect(JSON.stringify(result)).not.toContain('private-visit');
   expect(result.totals.rounds).toBe(2);
+});
+
+test('SDK required fields and numeric bounds also apply to imported event rows', () => {
+  const complete = game('a', 1, 1);
+  for (const field of [
+    'start_kind',
+    'initial_scheme',
+    'initial_muted',
+    'scheme_changes',
+    'mute_changes',
+    'chord_size',
+    'guide_opened',
+  ]) {
+    const properties = { ...complete.properties };
+    delete properties[field];
+    expect(summarizeTelemetry([{ ...complete, properties }], opts).diagnostics.invalidEvents).toBe(
+      1,
+    );
+  }
+  expect(summarizeTelemetry([game('a', 1, 1, { chord_size: 4 })], opts).totals.rounds).toBe(0);
+  const p: TelemetryRow = {
+    eventId: 'p',
+    eventName: 'page_summary',
+    createdAt: new Date(1000),
+    properties: {
+      page_id: page,
+      snapshot_seq: 1,
+      visible_ms: 100,
+      active_ms: 90,
+      depth_pct: 60,
+      synthetic: false,
+      page_key: 'zh:home',
+      game_available: true,
+      scrolled: false,
+    },
+  };
+  for (const field of ['page_key', 'game_available', 'scrolled']) {
+    const properties = { ...p.properties };
+    delete properties[field];
+    expect(summarizeTelemetry([{ ...p, properties }], opts).diagnostics.invalidEvents).toBe(1);
+  }
+  expect(
+    summarizeTelemetry([{ ...p, properties: { ...p.properties, depth_pct: 10.5 } }], opts).totals
+      .pages,
+  ).toBe(0);
+});
+
+test('different synthetic runs can reuse page and visit fixtures without mixing attribution or rounds', () => {
+  const r1 = '44444444-4444-4444-8444-444444444444',
+    r2 = '55555555-5555-4555-8555-555555555555';
+  const pageRow = (id: string, run: string, domain: string): TelemetryRow => ({
+    eventId: id,
+    eventName: 'page_summary',
+    createdAt: new Date(1000),
+    visitId: 'same-fixture',
+    properties: {
+      page_id: page,
+      snapshot_seq: 1,
+      visible_ms: 100,
+      active_ms: 50,
+      depth_pct: 0,
+      page_key: 'zh:home',
+      game_available: true,
+      scrolled: false,
+      synthetic: true,
+      run_id: run,
+      entry_domain: domain,
+    },
+  });
+  const rows = [
+    pageRow('pa', r1, 'first.example'),
+    pageRow('pb', r2, 'second.example'),
+    { ...game('ga', 1, 10, { synthetic: true, run_id: r1 }), visitId: 'same-fixture' },
+    { ...game('gb', 1, 10, { synthetic: true, run_id: r2 }), visitId: 'same-fixture' },
+  ];
+  const result = summarizeTelemetry(rows, { ...opts, synthetic: true });
+  expect(result.totals.participatingVisits).toBe(2);
+  expect(result.totals.replayingVisits).toBe(0);
+  expect(result.totals.participatingPages).toBe(2);
+  expect(result.data.find(r => r.eventId === 'ga')?.attribution.entryDomain).toBe('first.example');
+  expect(result.data.find(r => r.eventId === 'gb')?.attribution.entryDomain).toBe('second.example');
+  expect(result.data.find(r => r.eventId === 'ga')?.roundCounts?.rounds).toBe(1);
 });

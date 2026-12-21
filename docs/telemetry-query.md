@@ -11,7 +11,7 @@
 - 页面以短期 `page_id`、游戏以 `round_id`、配置段以 `round_id + config_seq`、交互以 `action_id` 去重。累计快照取最大 `snapshot_seq`，并以事件时间、事件 ID 稳定打破相同序号的平局。重试、隐藏和过时快照不累加。
 - 每局只统计首命中后的记录，`cleared=0` 不算参与；进度由 `cleared/total` 推导。`completedViews` 是当前视图完成，`completedFullGraphs` 还要求 scope=full 且 total=full_total。配置段独立查询，不再加到局的清理量和时长中。
 - `totals` 覆盖整个窗口全部去重结果，每页重复，汇总只能使用一次。页面曝光分母为明确 `game_available=true` 的页面；`participatingPages` 是有首命中局的页面。
-- 服务端使用既有 visit_id 计算 exposedVisits、participatingVisits、replayingVisits，以及完整星图恰好完成 1 次、2 次、3 次及以上的访问数。Visit 是既有会话分段口径，不等于自然人，也不是新增跨会话标识。不能把两区访问人数相加称为全局唯一用户。
+- 服务端使用既有 visit_id 计算 exposedVisits、participatingVisits、replayingVisits，以及完整星图恰好完成 1 次、2 次、3 次及以上的访问数。replayingVisits 表示同一 Visit 有多局实际参与，包含切换模式后开始新局，不专指主动点击重玩。不同 synthetic runId 分别分组，即使复用了测试 page/visit 标识也不会混淆来源和多局统计。Visit 是既有会话分段口径，不等于自然人，也不是新增跨会话标识。不能把两区访问人数相加称为全局唯一用户。
 - 每条记录附带同窗口 page_summary 的来源域名、受控渠道和 pageKey。没有匹配页面摘要时明确 unknown；`roundCounts` 是同页局数和全清次数，便于阅读/游戏路径分析，不应再次按每条事件求和。
 
 窗口口径是“窗口内最新有效累计快照”，不是“本窗口新增清理量”，也不是完整生命周期。跨边界同一局可能在多个窗口出现；多个窗口结果不可直接相加，应按短期 ID 合并取最高序号，或明确采用不重叠的完成局口径。SDK 的来源、枚举与上报频率由其 `docs/blog-telemetry.md` 规定。
