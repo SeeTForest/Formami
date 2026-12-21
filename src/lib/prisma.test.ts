@@ -259,3 +259,11 @@ describe('paged query concurrency', () => {
     }
   });
 });
+
+test('excludeBounce does not treat technical snapshots as interactions', () => {
+  const { excludeBounceQuery } = prisma.parseFilters({ excludeBounce: true });
+  expect(excludeBounceQuery).toContain(
+    "coalesce(event_name, '') not in ('page_summary', 'game_round_summary', 'game_config_summary')",
+  );
+  expect(prisma.parseFilters({ excludeBounce: false }).excludeBounceQuery).toBe('');
+});

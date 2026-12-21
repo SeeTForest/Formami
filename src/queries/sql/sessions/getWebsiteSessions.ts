@@ -1,7 +1,8 @@
 import clickhouse from '@/lib/clickhouse';
-import { EVENT_COLUMNS, EVENT_TYPE, FILTER_COLUMNS } from '@/lib/constants';
+import { EVENT_TYPE, FILTER_COLUMNS } from '@/lib/constants';
 import { reportingCountryRows } from '@/lib/country-policy';
 import { CLICKHOUSE, PRISMA, runQuery } from '@/lib/db';
+import { activeEventSQL } from '@/lib/passive-events';
 import prisma from '@/lib/prisma';
 import type { PageResult, QueryFilters, WebsiteSession } from '@/lib/types';
 
@@ -62,6 +63,7 @@ async function relationalQuery(websiteId: string, filters: QueryFilters) {
       and session.website_id = website_event.website_id
     where website_event.website_id = {{websiteId::uuid}}
       and website_event.event_type != ${EVENT_TYPE.performance}
+      and ${activeEventSQL('website_event.event_name')}
     ${dateQuery}
     ${filterQuery}
     ${searchQuery}
@@ -109,10 +111,8 @@ async function clickhouseQuery(websiteId: string, filters: QueryFilters) {
     'website_event.referrer_domain != website_event.hostname',
   );
 
-  let sql = '';
-
-  if (EVENT_COLUMNS.some(item => Object.keys(filters).includes(item))) {
-    sql = `
+  // Hourly aggregates cannot separate snapshot timestamps from real interactions.
+  const sql = `
     select
       session_id as id,
       any(website_id) as websiteId,
@@ -135,43 +135,13 @@ async function clickhouseQuery(websiteId: string, filters: QueryFilters) {
     ${cohortQuery}
     where website_id = {websiteId:UUID}
       and event_type != ${EVENT_TYPE.performance}
+      and ${activeEventSQL()}
     ${dateQuery}
     ${normalizedFilterQuery}
     ${searchQuery}
     group by session_id
     order by lastAt desc, id
     `;
-  } else {
-    sql = `
-    select
-      session_id as id,
-      any(website_id) as websiteId,
-      argMax(arrayFirst(x -> 1, hostname), max_time) as hostname,
-      argMax(browser, max_time) as browser,
-      argMax(os, max_time) as os,
-      argMax(device, max_time) as device,
-      argMax(screen, max_time) as screen,
-      argMax(language, max_time) as language,
-      argMax(country, max_time) as country,
-      argMax(region, max_time) as region,
-      argMax(city, max_time) as city,
-      ${getDateStringSQL('min(min_time)')} as firstAt,
-      ${getDateStringSQL('max(max_time)')} as lastAt,
-      uniq(visit_id) as visits,
-      sumIf(views, event_type = ${EVENT_TYPE.pageView}) as views,
-      sum(length(event_name)) as events,
-      max(max_time) as createdAt
-    from website_event_stats_hourly as website_event
-    ${cohortQuery}
-    where website_id = {websiteId:UUID}
-      and event_type != ${EVENT_TYPE.performance}
-    ${dateQuery}
-    ${normalizedFilterQuery}
-    ${searchQuery}
-    group by session_id
-    order by lastAt desc, id
-    `;
-  }
 
   return pagedRawQuery(sql, queryParams, filters, FUNCTION_NAME);
 }

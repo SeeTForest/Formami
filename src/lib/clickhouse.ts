@@ -3,6 +3,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import debug from 'debug';
 import { countryFilterValue, countrySQL } from '@/lib/country-policy';
 import { CLICKHOUSE } from '@/lib/db';
+import { activeHourlyEventSQL } from '@/lib/passive-events';
 import { DATA_TYPE, DEFAULT_PAGE_SIZE, FILTER_COLUMNS, OPERATORS } from './constants';
 import { filtersObjectToArray } from './params';
 import type { Operator, PropertyFilter, QueryFilters, QueryOptions } from './types';
@@ -220,7 +221,7 @@ function getExcludeBounceQuery(filters: Record<string, any>) {
     having sum(views) > 1
       or (
         sum(views) = 1
-        and sumIf(length(event_name), event_type = 2) > 0
+        and countIf(event_type = 2 and ${activeHourlyEventSQL()}) > 0
       )
     ) excludeBounce
     on excludeBounce.exclude_session_id = website_event.session_id

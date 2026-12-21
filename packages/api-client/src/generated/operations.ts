@@ -3024,6 +3024,23 @@ export const operations = {
     ],
     hasBody: false,
   },
+  getWebsiteTelemetry: {
+    operationId: 'getWebsiteTelemetry',
+    method: 'get',
+    path: '/api/websites/{websiteId}/telemetry',
+    pathParams: ['websiteId'],
+    queryParams: [
+      'startAt',
+      'endAt',
+      'accessType',
+      'synthetic',
+      'runId',
+      'limit',
+      'offset',
+      'snapshotAt',
+    ],
+    hasBody: false,
+  },
   getWebsiteUtmMetrics: {
     operationId: 'getWebsiteUtmMetrics',
     method: 'get',
@@ -5117,6 +5134,18 @@ export abstract class GeneratedFormamiClient {
     options?: RequestOptions,
   ): Promise<OperationOutput<'getWebsiteStats'>> {
     return this.execute('getWebsiteStats', input, options);
+  }
+
+  /**
+   * Get deduplicated page, interaction and game telemetry
+   * PostgreSQL only. Website events row permission required; share tokens and collector keys rejected. Half-open event-time window up to 366 days; latest valid cumulative snapshots in window, not complete round lifetimes. Explicit synthetic=false by default. Maximum 20000 raw telemetry events; 413 requires narrower windows and cross-window deduplication. Repeat snapshotAt for pagination; event-time watermark is not a transaction snapshot. Totals cover all matching deduplicated rows and must be counted once.
+   * `GET /api/websites/{websiteId}/telemetry`
+   */
+  getWebsiteTelemetry(
+    input: OperationInput<'getWebsiteTelemetry'>,
+    options?: RequestOptions,
+  ): Promise<OperationOutput<'getWebsiteTelemetry'>> {
+    return this.execute('getWebsiteTelemetry', input, options);
   }
 
   /**

@@ -3,6 +3,7 @@ import { readReplicas } from '@prisma/extension-read-replicas';
 import debug from 'debug';
 import { PrismaClient } from '@/generated/prisma/client';
 import { countryFilterValue, countrySQL } from '@/lib/country-policy';
+import { activeEventSQL } from '@/lib/passive-events';
 import {
   DATA_TYPE,
   DEFAULT_PAGE_SIZE,
@@ -262,7 +263,7 @@ function getExcludeBounceQuery(filters: Record<string, any>) {
     having sum(case when event_type NOT IN (2, 5) then 1 else 0 end) > 1
       or (
         sum(case when event_type NOT IN (2, 5) then 1 else 0 end) = 1
-        and sum(case when event_type = 2 then 1 else 0 end) > 0
+        and sum(case when event_type = 2 and ${activeEventSQL()} then 1 else 0 end) > 0
       )
     ) excludeBounce
     on excludeBounce.session_id = website_event.session_id

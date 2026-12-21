@@ -10,6 +10,7 @@ import {
   VIDEO_DOMAINS,
 } from '@/lib/constants';
 import { CLICKHOUSE, PRISMA, runQuery } from '@/lib/db';
+import { activeEventSQL } from '@/lib/passive-events';
 import prisma from '@/lib/prisma';
 import type { QueryFilters } from '@/lib/types';
 
@@ -64,6 +65,7 @@ async function relationalQuery(
         where website_id = {{websiteId::uuid}}
           and created_at between {{startDate}} and {{endDate}}
           and event_type = ${EVENT_TYPE.customEvent}
+          and ${activeEventSQL()}
         group by session_id, visit_id)`
     : '';
   const visitEventsJoin = needsBounceEvents
@@ -187,6 +189,7 @@ async function clickhouseQuery(
       where website_id = {websiteId:UUID}
         and created_at between {startDate:DateTime64} and {endDate:DateTime64}
         and event_type = ${EVENT_TYPE.customEvent}
+          and ${activeEventSQL()}
       group by session_id, visit_id
     ) as e using (session_id, visit_id)`
     : '';

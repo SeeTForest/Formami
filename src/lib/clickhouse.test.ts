@@ -39,3 +39,11 @@ describe('getDateSQL bucket formatting', () => {
     );
   });
 });
+
+test('excludeBounce does not treat technical snapshots as interactions', () => {
+  const { excludeBounceQuery } = clickhouse.parseFilters({ excludeBounce: true });
+  expect(excludeBounceQuery).toContain(
+    "arrayExists(name -> name not in ('page_summary', 'game_round_summary', 'game_config_summary'), event_name)",
+  );
+  expect(clickhouse.parseFilters({ excludeBounce: false }).excludeBounceQuery).toBe('');
+});

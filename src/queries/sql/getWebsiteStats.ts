@@ -1,6 +1,7 @@
 import clickhouse from '@/lib/clickhouse';
 import { EVENT_COLUMNS, EVENT_TYPE } from '@/lib/constants';
 import { CLICKHOUSE, PRISMA, runQuery } from '@/lib/db';
+import { activeEventSQL, activeHourlyEventSQL } from '@/lib/passive-events';
 import prisma from '@/lib/prisma';
 import type { QueryFilters } from '@/lib/types';
 
@@ -55,7 +56,7 @@ async function relationalQuery(
           sum(case when website_event.event_type NOT IN (2, 5) then 1 else 0 end) as "c",
           min(case when website_event.event_type NOT IN (2, 5) then website_event.created_at end) as "min_time",
           max(case when website_event.event_type NOT IN (2, 5) then website_event.created_at end) as "max_time",
-          max(case when website_event.event_type = ${EVENT_TYPE.customEvent} then 1 else 0 end) as "has_custom_event"
+          max(case when website_event.event_type = ${EVENT_TYPE.customEvent} and ${activeEventSQL('website_event.event_name')} then 1 else 0 end) as "has_custom_event"
         from website_event
         ${cohortQuery}
         ${excludeBounceQuery}
@@ -85,6 +86,7 @@ async function relationalQuery(
         where website_id = {{websiteId::uuid}}
           and created_at between {{startDate}} and {{endDate}}
           and event_type = ${EVENT_TYPE.customEvent}
+          and ${activeEventSQL()}
         group by 1, 2
       ) as e
         on e.session_id = t.session_id
@@ -137,9 +139,7 @@ async function clickhouseQuery(
   const hasEventFilters =
     EVENT_COLUMNS.some(item => Object.keys(filters).includes(item)) ||
     !!filters.eventPropertyFilters?.length;
-  const bounceQuery = excludeBounce
-    ? '0'
-    : 'sumIf(1, t.c = 1 and t.has_custom_event = 0)';
+  const bounceQuery = excludeBounce ? '0' : 'sumIf(1, t.c = 1 and t.has_custom_event = 0)';
 
   if (hasEventFilters) {
     sql = `
@@ -165,14 +165,19 @@ async function clickhouseQuery(
         ${filterQuery}
       group by session_id, visit_id
     ) as t
-    ${excludeBounce ? '' : `left join (
+    ${
+      excludeBounce
+        ? ''
+        : `left join (
       select session_id, visit_id, toUInt8(1) as has_custom_event
       from website_event
       where website_id = {websiteId:UUID}
         and created_at between {startDate:DateTime64} and {endDate:DateTime64}
         and event_type = ${EVENT_TYPE.customEvent}
+          and ${activeEventSQL()}
       group by session_id, visit_id
-    ) as e using (session_id, visit_id)`};
+    ) as e using (session_id, visit_id)`
+    };
     `;
   } else {
     sql = `
@@ -189,7 +194,7 @@ async function clickhouseQuery(
         sum(views) c,
         minIf(min_time, event_type NOT IN (2, 5)) min_time,
         maxIf(max_time, event_type NOT IN (2, 5)) max_time,
-        max(if(event_type = ${EVENT_TYPE.customEvent} and length(event_name) > 0, 1, 0)) has_custom_event
+        max(if(event_type = ${EVENT_TYPE.customEvent} and ${activeHourlyEventSQL()}, 1, 0)) has_custom_event
         from website_event_stats_hourly "website_event"
         ${cohortQuery}
         ${excludeBounceQuery}

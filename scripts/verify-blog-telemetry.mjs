@@ -1,0 +1,353 @@
+// Isolated fixtures only. No production URL, credentials or environment overrides accepted.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import bcrypt from 'bcryptjs';
+
+const base = 'http://127.0.0.1:3035';
+const container = 'forami-local-database-1';
+assert.equal(
+  execFileSync('docker', ['port', container, '5432'], { encoding: 'utf8' }).trim(),
+  '127.0.0.1:55435',
+);
+const sql = statement =>
+  execFileSync(
+    'docker',
+    [
+      'exec',
+      '-i',
+      container,
+      'psql',
+      '-U',
+      'forami',
+      '-d',
+      'forami',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-At',
+    ],
+    { input: statement, encoding: 'utf8' },
+  );
+assert.equal(sql('SELECT current_database();').trim(), 'forami');
+const q = value => `'${String(value).replaceAll("'", "''")}'`;
+const [owner, other, website, foreign, session, page, runId, round1, round2, round3] = Array.from(
+  { length: 10 },
+  randomUUID,
+);
+const username = `telemetry-${owner.slice(0, 8)}`;
+const password = randomUUID();
+const start = Date.now() - 3600000;
+const end = start + 120000;
+const range = `startAt=${start}&endAt=${end}`;
+const own = `/api/websites/${website}`;
+const directory = `test-results/blog-telemetry-${runId}`;
+mkdirSync(directory, { recursive: true });
+const checks = [];
+let cleaned = false;
+let success = false;
+const check = (condition, label) => {
+  assert(condition, label);
+  checks.push(label);
+};
+async function request(path, token, status = 200, method = 'GET', body, headers = {}) {
+  const response = await fetch(`${base}${path}`, {
+    method,
+    redirect: 'error',
+    signal: AbortSignal.timeout(120000),
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  assert.equal(response.status, status, `${method} ${path.split('?')[0]} status`);
+  checks.push(`${method} ${path.split('?')[0]} ${status}`);
+  return response.json();
+}
+function event(name, properties, at, type = 2) {
+  const id = randomUUID();
+  let statement = `INSERT INTO website_event(event_id,website_id,session_id,visit_id,url_path,hostname,event_type,event_name,created_at) VALUES (${q(id)},${q(website)},${q(session)},${q(session)},'/guide','example.com',${type},${name ? q(name) : 'NULL'},${q(new Date(at).toISOString())});`;
+  for (const [key, value] of Object.entries(properties)) {
+    const number = typeof value === 'number';
+    const dataType = number ? 2 : typeof value === 'boolean' ? 3 : 1;
+    statement += `INSERT INTO event_data(event_data_id,website_id,website_event_id,data_key,string_value,number_value,data_type,created_at) VALUES (${q(randomUUID())},${q(website)},${q(id)},${q(key)},${number ? 'NULL' : q(value)},${number ? value : 'NULL'},${dataType},${q(new Date(at).toISOString())});`;
+  }
+  sql(`BEGIN;${statement}COMMIT;`);
+}
+const common = { page_id: page, synthetic: true, run_id: runId, access_type: 'automated' };
+const pageProps = {
+  ...common,
+  snapshot_seq: 1,
+  visible_ms: 1000,
+  active_ms: 500,
+  depth_pct: 20,
+  entry_domain: 'example.org',
+  entry_channel: 'referral',
+  page_key: 'guide',
+  game_available: true,
+};
+const roundProps = {
+  ...common,
+  round_id: round1,
+  snapshot_seq: 1,
+  mode: 'black-hole',
+  scope: 'full',
+  total: 10,
+  full_total: 10,
+  cleared: 2,
+  duration_ms: 500,
+  completed: false,
+  reason: 'hidden',
+  sound_scheme: 'felt-piano',
+  muted: false,
+};
+const configProps = {
+  ...common,
+  round_id: round1,
+  config_seq: 1,
+  snapshot_seq: 1,
+  sound_scheme: 'felt-piano',
+  muted: false,
+  cleared: 2,
+  duration_ms: 500,
+};
+try {
+  sql(`BEGIN;
+    INSERT INTO "user"(user_id,username,password,role) VALUES (${q(owner)},${q(username)},${q(bcrypt.hashSync(password, 10))},'user'),(${q(other)},${q(`${username}-other`)},${q(bcrypt.hashSync(randomUUID(), 10))},'user');
+    INSERT INTO website(website_id,name,domain,user_id,created_by) VALUES (${q(website)},'Local telemetry fixture','example.com',${q(owner)},${q(owner)}),(${q(foreign)},'Local foreign fixture','example.org',${q(other)},${q(other)});
+    INSERT INTO session(session_id,website_id,browser,os,device) VALUES (${q(session)},${q(website)},'chrome','Windows 10','desktop'); COMMIT;`);
+  const { token } = await request('/api/auth/login', null, 200, 'POST', { username, password });
+  const key = await request('/api/me/api-keys', token, 200, 'POST', {
+    name: 'local-blog-telemetry',
+  });
+  event(null, {}, start + 1000, 1);
+  event('page_summary', pageProps, start + 20000);
+  event('game_round_summary', roundProps, start + 21000);
+  event('game_config_summary', configProps, start + 22000);
+  let stats = await request(`${own}/stats?${range}`, key.key);
+  check(stats.bounces === 1 && stats.pageviews === 1, 'one PV and three snapshots preserve bounce');
+  let detail = await request(`${own}/sessions/${session}`, key.key);
+  check(Number(detail.totaltime) === 0, 'snapshot timestamps do not extend session duration');
+  stats = await request(`${own}/stats?${range}&excludeBounce=true`, key.key);
+  check(stats.pageviews === 0, 'excludeBounce removes passive-only visit');
+  event(
+    'blog_interaction',
+    { ...common, action_id: randomUUID(), action: 'atlas_read' },
+    start + 5000,
+  );
+  stats = await request(`${own}/stats?${range}`, key.key);
+  check(stats.bounces === 0, 'real interaction prevents bounce');
+  detail = await request(`${own}/sessions/${session}`, key.key);
+  check(Number(detail.totaltime) === 4, 'duration reflects real interaction only');
+  event(
+    'page_summary',
+    { ...pageProps, snapshot_seq: 2, visible_ms: 4000, active_ms: 2500, depth_pct: 90 },
+    start + 30000,
+  );
+  event('page_summary', { ...pageProps, snapshot_seq: 1 }, start + 31000);
+  event(
+    'game_round_summary',
+    {
+      ...roundProps,
+      snapshot_seq: 2,
+      cleared: 10,
+      completed: true,
+      duration_ms: 3000,
+      reason: 'complete',
+    },
+    start + 40000,
+  );
+  event(
+    'game_round_summary',
+    {
+      ...roundProps,
+      snapshot_seq: 2,
+      cleared: 10,
+      completed: true,
+      duration_ms: 3000,
+      reason: 'complete',
+    },
+    start + 41000,
+  );
+  event(
+    'game_round_summary',
+    {
+      ...roundProps,
+      round_id: round2,
+      cleared: 10,
+      completed: true,
+      duration_ms: 2000,
+      reason: 'complete',
+      mode: 'urchin',
+    },
+    start + 42000,
+  );
+  event(
+    'game_round_summary',
+    {
+      ...roundProps,
+      round_id: round3,
+      scope: 'recent',
+      total: 4,
+      cleared: 4,
+      completed: true,
+      duration_ms: 1000,
+      reason: 'complete',
+    },
+    start + 43000,
+  );
+  event(
+    'game_config_summary',
+    { ...configProps, snapshot_seq: 2, cleared: 10, duration_ms: 3000 },
+    start + 44000,
+  );
+  event(
+    'game_config_summary',
+    {
+      ...configProps,
+      config_seq: 2,
+      sound_scheme: 'handpan',
+      muted: true,
+      cleared: 0,
+      duration_ms: 0,
+    },
+    start + 45000,
+  );
+  const natural = { ...pageProps, page_id: randomUUID(), synthetic: false, access_type: 'manual' };
+  delete natural.run_id;
+  event('page_summary', natural, start + 46000);
+  const query = `${own}/telemetry?${range}&synthetic=true&runId=${runId}`;
+  const result = await request(query, key.key);
+  check(
+    result.totals.rounds === 3 &&
+      result.totals.completedViews === 3 &&
+      result.totals.completedFullGraphs === 2,
+    'three rounds, two full-graph clears; duplicate snapshots do not add rounds',
+  );
+  check(
+    result.totals.pagesWithMultipleFullClears === 1 && result.totals.visitsWithTwoFullClears === 1,
+    'replays remain distinct within page and visit',
+  );
+  check(
+    result.totals.configurations === 2 &&
+      result.totals.cleared === 24 &&
+      result.totals.durationMs === 6000,
+    'configuration dedup and cumulative round totals',
+  );
+  check(
+    result.totals.visibleMs === 4000 && result.totals.activeMs === 2500,
+    'higher sequence wins even when lower sequence arrives later',
+  );
+  check(
+    result.data.every(row => row.attribution.entryDomain === 'example.org'),
+    'page attribution reaches round/config/interaction rows',
+  );
+  const defaultResult = await request(`${own}/telemetry?${range}`, key.key);
+  check(
+    defaultResult.totals.pages === 1 && defaultResult.totals.rounds === 0,
+    'synthetic excluded by default',
+  );
+  check(
+    (await request(`${own}/telemetry?${range}&accessType=automated`, key.key)).totals.pages === 0,
+    'accessType filter is separate from synthetic marker',
+  );
+  const first = await request(`${query}&limit=2`, key.key);
+  const ids = first.data.map(row => row.eventId);
+  let offset = first.pagination.nextOffset;
+  while (offset !== null) {
+    const next = await request(
+      `${query}&limit=2&offset=${offset}&snapshotAt=${first.pagination.snapshotAt}`,
+      key.key,
+    );
+    check(
+      JSON.stringify(next.totals) === JSON.stringify(first.totals),
+      'pagination totals refer to full window',
+    );
+    ids.push(...next.data.map(row => row.eventId));
+    offset = next.pagination.nextOffset;
+  }
+  check(
+    new Set(ids).size === result.pagination.totalGroups &&
+      ids.length === result.pagination.totalGroups,
+    'pagination has no omitted or repeated groups',
+  );
+  const early = await request(
+    `${own}/telemetry?startAt=${start}&endAt=${start + 35000}&synthetic=true&runId=${runId}`,
+    key.key,
+  );
+  check(
+    early.totals.rounds === 1 && early.totals.completedFullGraphs === 0,
+    'window does not invent later completion',
+  );
+  const late = await request(
+    `${own}/telemetry?startAt=${start + 35000}&endAt=${end}&synthetic=true&runId=${runId}`,
+    key.key,
+  );
+  check(
+    late.totals.rounds === 3 && late.data.every(row => row.attribution.entryDomain === 'unknown'),
+    'later window explicitly lacks earlier page attribution',
+  );
+  await request(query, null, 401);
+  await request(`/api/websites/${foreign}/telemetry?${range}`, key.key, 403);
+  await request(query, key.key, 401, 'GET', undefined, { 'x-formami-access-key': 'invalid' });
+  await request(`${own}/telemetry?${range}&runId=${runId}`, key.key, 400);
+  const share = await request(`${own}/shares`, token, 200, 'POST', { name: 'Local fixture only' });
+  const shareAuth = await request(`/api/share/${share.slug}`, null);
+  await request(query, null, 401, 'GET', undefined, { 'x-formami-share-token': shareAuth.token });
+  const sendRun = randomUUID();
+  await request(
+    '/api/send',
+    null,
+    200,
+    'POST',
+    {
+      type: 'event',
+      payload: {
+        website,
+        hostname: 'example.com',
+        url: '/guide',
+        name: 'page_summary',
+        data: { ...pageProps, page_id: randomUUID(), run_id: sendRun },
+      },
+    },
+    { 'user-agent': 'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36' },
+  );
+  const sent = await request(
+    `${own}/telemetry?startAt=${Date.now() - 120000}&endAt=${Date.now() + 60000}&synthetic=true&runId=${sendRun}`,
+    key.key,
+  );
+  check(
+    sent.totals.pages === 1,
+    'real /api/send data types survive storage and telemetry aggregation',
+  );
+  await request(`/api/me/api-keys/${key.id}`, token, 200, 'DELETE');
+  await request(query, key.key, 401);
+  success = true;
+} finally {
+  sql(
+    `BEGIN; DELETE FROM share WHERE entity_id=${q(website)}; DELETE FROM api_key WHERE user_id=${q(owner)}; DELETE FROM event_data WHERE website_id=${q(website)}; DELETE FROM website_event WHERE website_id=${q(website)}; DELETE FROM session WHERE website_id=${q(website)}; DELETE FROM website WHERE website_id IN (${q(website)},${q(foreign)}); DELETE FROM "user" WHERE user_id IN (${q(owner)},${q(other)}); COMMIT;`,
+  );
+  cleaned =
+    sql(`SELECT count(*) FROM "user" WHERE user_id IN (${q(owner)},${q(other)});`).trim() === '0';
+  writeFileSync(
+    `${directory}/verification.json`,
+    JSON.stringify(
+      {
+        success,
+        cleaned,
+        productionUsed: false,
+        base,
+        runId,
+        checks,
+        completedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+}
+console.log(
+  `PASS ${checks.length} local checks; fixtures cleaned=${cleaned}; evidence=${directory}/verification.json`,
+);

@@ -2966,6 +2966,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/websites/{websiteId}/telemetry': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get deduplicated page, interaction and game telemetry
+     * @description PostgreSQL only. Website events row permission required; share tokens and collector keys rejected. Half-open event-time window up to 366 days; latest valid cumulative snapshots in window, not complete round lifetimes. Explicit synthetic=false by default. Maximum 20000 raw telemetry events; 413 requires narrower windows and cross-window deduplication. Repeat snapshotAt for pagination; event-time watermark is not a transaction snapshot. Totals cover all matching deduplicated rows and must be counted once.
+     */
+    get: operations['getWebsiteTelemetry'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/websites/{websiteId}/transfer': {
     parameters: {
       query?: never;
@@ -24364,6 +24384,132 @@ export interface operations {
            *       }
            *     }
            */
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  getWebsiteTelemetry: {
+    parameters: {
+      query: {
+        accessType?: 'manual' | 'automated' | 'unknown';
+        /** @description End of the date range as a Unix timestamp in milliseconds. */
+        endAt: number;
+        /** @description Maximum number of rows to return. */
+        limit?: number;
+        /** @description Number of rows to skip before returning results. */
+        offset?: number;
+        runId?: string;
+        snapshotAt?: number;
+        /** @description Start of the date range as a Unix timestamp in milliseconds. */
+        startAt: number;
+        synthetic?: 'true' | 'false';
+      };
+      header?: never;
+      path: {
+        /** @description Website ID. */
+        websiteId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful response. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @description Data returned by the operation. */
+            data: {
+              attribution: {
+                [key: string]: unknown;
+              };
+              /** @description Date and time the record was created. */
+              createdAt: string;
+              /** @description ID of the event. */
+              eventId: string;
+              /** @description Name of the custom event. */
+              eventName: string;
+              progressPct?: number;
+              properties: {
+                [key: string]: unknown;
+              };
+              roundCounts: {
+                completedFullGraphs: number;
+                completedViews: number;
+                pageId: string;
+                rounds: number;
+              } | null;
+            }[];
+            diagnostics: {
+              invalidEvents: number;
+              maxEvents: number;
+              rawEvents: number;
+            };
+            pagination: {
+              /** @enum {string} */
+              accessType?: 'manual' | 'automated' | 'unknown';
+              /** @description Maximum number of rows to return. */
+              limit: number;
+              nextOffset: number | null;
+              /** @description Number of rows to skip before returning results. */
+              offset: number;
+              runId?: string;
+              snapshotAt: number;
+              synthetic: boolean;
+              totalGroups: number;
+            };
+            semantics: string;
+            totals: {
+              [key: string]: number;
+            };
+          };
+        };
+      };
+      /** @description Successful response. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
           'application/json': components['schemas']['ApiError'];
         };
       };
