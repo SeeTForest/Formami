@@ -886,3 +886,70 @@ test('records LCP and FCP relative to activation for a prerendered page', async 
 
   expect(perfPayload).toMatchObject({ fcp: 0, lcp: 300 });
 });
+
+test.each([true, false])(
+  'manual PV boundaries preserve attribution and observed zero CLS (supported=%s)',
+  async supported => {
+    const script = document.createElement('script');
+    Object.assign(script.dataset, {
+      websiteId: 'manual-test',
+      autoTrack: 'false',
+      performance: 'true',
+    });
+    Object.defineProperties(document, {
+      currentScript: { configurable: true, value: script },
+      visibilityState: { configurable: true, value: 'visible' },
+    });
+    const observe = vi.fn();
+    vi.stubGlobal(
+      'PerformanceObserver',
+      class {
+        static supportedEntryTypes = supported ? ['layout-shift'] : [];
+        observe = observe;
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    const requests: any[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_, init) => {
+        const body = JSON.parse(init.body);
+        if (body.payload.website === 'manual-test') requests.push(body);
+        return { json: async () => ({}) };
+      }),
+    );
+    const push = history.pushState;
+    await import('./index');
+    expect(history.pushState).toBe(push);
+    expect(requests).toHaveLength(0);
+    const page = (url: string, synthetic = false) =>
+      window.formami.track(p => ({
+        ...p,
+        url,
+        title: url,
+        referrer: '/first',
+        data: { page_id: url, synthetic },
+      }));
+    await page('/verification', true);
+    await window.formami.track('test');
+    expect(observe).not.toHaveBeenCalled();
+    await page('/a');
+    const observers = observe.mock.calls.length;
+    expect(observers).toBeGreaterThan(0);
+    await page('/a');
+    await page('/b');
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pagehide'));
+    const perf = requests.filter(r => r.type === 'performance').map(r => r.payload);
+    expect(perf.map(p => p.url)).toEqual(['/a', '/b']);
+    for (const p of perf) {
+      expect(p.cls).toBe(supported ? 0 : undefined);
+      expect(p.title).toBe(p.url);
+      expect(p.referrer).toBe('/first');
+      expect(p.data).toBeUndefined();
+    }
+    expect(observe).toHaveBeenCalledTimes(observers);
+  },
+);

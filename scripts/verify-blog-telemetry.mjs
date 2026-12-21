@@ -130,12 +130,23 @@ try {
   const key = await request('/api/me/api-keys', token, 200, 'POST', {
     name: 'local-blog-telemetry',
   });
-  event(null, {}, start + 1000, 1);
+  event(null, common, start + 1000, 1);
+  const diagnostic = {
+    ...common,
+    action_id: randomUUID(),
+    kind: 'dead_click',
+    feature: 'navigation',
+  };
+  event('blog_diagnostic', diagnostic, start + 11000);
+  event('blog_diagnostic', diagnostic, start + 12000);
   event('page_summary', pageProps, start + 20000);
   event('game_round_summary', roundProps, start + 21000);
   event('game_config_summary', configProps, start + 22000);
   let stats = await request(`${own}/stats?${range}`, key.key);
-  check(stats.bounces === 1 && stats.pageviews === 1, 'one PV and three snapshots preserve bounce');
+  check(
+    stats.bounces === 1 && stats.pageviews === 1,
+    'one PV, diagnostics and three snapshots preserve bounce',
+  );
   let detail = await request(`${own}/sessions/${session}`, key.key);
   check(Number(detail.totaltime) === 0, 'snapshot timestamps do not extend session duration');
   stats = await request(`${own}/stats?${range}&excludeBounce=true`, key.key);
@@ -252,6 +263,16 @@ try {
     result.data.every(row => row.attribution.entryDomain === 'example.org'),
     'page attribution reaches round/config/interaction rows',
   );
+  check(
+    result.totals.diagnostics === 1 &&
+      result.totals.interactions === 1 &&
+      result.behavior.signals[0].events === 1,
+    'diagnostic retries count once outside interactions',
+  );
+  check(
+    result.behavior.funnels.find(f => f.name === 'game').steps[2].visits === 1,
+    'game exposure, first hit and full graph in same visit',
+  );
   const defaultResult = await request(`${own}/telemetry?${range}`, key.key);
   check(
     defaultResult.totals.pages === 1 && defaultResult.totals.rounds === 0,
@@ -330,6 +351,123 @@ try {
     sent.totals.pages === 1,
     'real /api/send data types survive storage and telemetry aggregation',
   );
+  // Exercise the public collector, real event_data types, UTM columns and visit grouping.
+  const trace = randomUUID();
+  const home = randomUUID(),
+    note = randomUUID(),
+    guideRound = randomUUID();
+  const capture = Math.floor(Date.now() / 1000) - 60;
+  const homeKey = 'zh:home',
+    noteKey = 'zh:notes:example';
+  async function collect(offset, pageId, name, props = {}) {
+    const data = { ...props, page_id: pageId, synthetic: true, run_id: trace };
+    if (name) data.access_type = 'manual';
+    await request(
+      '/api/send',
+      null,
+      200,
+      'POST',
+      {
+        type: 'event',
+        payload: {
+          website,
+          hostname: 'example.com',
+          url: pageId === home ? '/?utm_source=chatgpt&utm_medium=ai' : '/notes/example/',
+          timestamp: capture + Math.floor(offset / 1000),
+          timestampOffsetMs: offset % 1000,
+          name,
+          data,
+        },
+      },
+      { 'user-agent': 'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36' },
+    );
+  }
+  const click = (action, target_key) => ({ action, action_id: randomUUID(), target_key });
+  await collect(5, home);
+  await collect(30, home, 'blog_interaction', click('search'));
+  await collect(41, home, 'blog_diagnostic', {
+    action_id: randomUUID(),
+    kind: 'dead_click',
+    feature: 'search',
+  });
+  await collect(45, home, 'blog_diagnostic', {
+    action_id: randomUUID(),
+    kind: 'feature_error',
+    feature: 'search',
+  });
+  await collect(65, home, 'game_round_summary', {
+    ...roundProps,
+    round_id: guideRound,
+    reason: 'start',
+  });
+  await collect(83, home, 'blog_interaction', {
+    ...click('game_guide', noteKey),
+    round_id: guideRound,
+  });
+  await collect(85, home, 'blog_interaction', click('atlas_preview', noteKey));
+  await collect(110, home, 'game_round_summary', {
+    ...roundProps,
+    round_id: guideRound,
+    reason: 'complete',
+    snapshot_seq: 2,
+    completed: true,
+    cleared: 10,
+  });
+  await collect(120, note);
+  await collect(130, home, 'page_summary', {
+    ...pageProps,
+    page_key: homeKey,
+    entry_channel: 'ai',
+    entry_domain: 'example.org',
+  });
+  await collect(17000, note, 'page_summary', {
+    ...pageProps,
+    page_key: noteKey,
+    previous_key: homeKey,
+    entry_channel: 'internal',
+    is_article: true,
+    scrolled: true,
+    active_ms: 15000,
+    visible_ms: 16500,
+    depth_pct: 65,
+    game_available: false,
+  });
+  const tracePath = `${own}/telemetry?startAt=${capture * 1000}&endAt=${capture * 1000 + 18000}&synthetic=true&accessType=manual&runId=${trace}`;
+  const fixture = await request(tracePath, key.key);
+  const { behavior } = fixture;
+  const steps = name => behavior.funnels.find(f => f.name === name).steps;
+  check(
+    behavior.visits === 1 &&
+      behavior.tiers.engaged === 1 &&
+      behavior.sources[0].channel === 'ai' &&
+      behavior.sources[0].source === 'chatgpt' &&
+      behavior.sources[0].medium === 'ai' &&
+      behavior.sources[0].readVisits === 1,
+    'collector landing by PV, controlled UTM and effective reading',
+  );
+  check(
+    ['home', 'game', 'gameGuide'].every(name => steps(name).every(step => step.visits === 1)),
+    'millisecond order and same-round guide before clear survive storage',
+  );
+  check(
+    steps('search')[1].lost === 1 &&
+      steps('search')[1].lostWithSignal === 1 &&
+      fixture.totals.diagnostics === 2,
+    'two related problem signals count one lost visit',
+  );
+  check(
+    !/visit_id|visitId|sessionId|session_id|token/i.test(JSON.stringify(fixture)),
+    'no visit, session or token in aggregate response',
+  );
+  const filtered = await request(
+    tracePath.replace('accessType=manual', 'accessType=automated'),
+    key.key,
+  );
+  check(
+    filtered.behavior.visits === 0 && filtered.data.length === 0,
+    'access filter removes mismatched PV and events',
+  );
+  writeFileSync('test-results/p0p1-telemetry.json', JSON.stringify(fixture, null, 2));
   await request(`/api/me/api-keys/${key.id}`, token, 200, 'DELETE');
   await request(query, key.key, 401);
   success = true;

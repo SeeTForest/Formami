@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { summarizeBehavior } from './telemetry-behavior';
 
 const count = z.number().int().min(0).max(1000000);
 const sequence = z.number().int().min(1).max(1000000);
@@ -19,6 +20,12 @@ const common = {
 };
 const snapshot = { ...common, snapshot_seq: sequence };
 export const telemetrySchemas = {
+  blog_diagnostic: z.object({
+    ...common,
+    action_id: uuid,
+    kind: z.enum(['rage_click', 'dead_click', 'feature_error']),
+    feature: z.enum(['navigation', 'reading', 'search', 'copy', 'feedback']),
+  }),
   page_summary: z
     .object({
       ...snapshot,
@@ -35,11 +42,24 @@ export const telemetrySchemas = {
         )
         .optional(),
       entry_channel: z
-        .enum(['unknown', 'referral', 'internal', 'organic', 'social', 'email', 'paid', 'other'])
+        .enum([
+          'unknown',
+          'referral',
+          'internal',
+          'organic',
+          'social',
+          'email',
+          'paid',
+          'other',
+          'ai',
+          'video',
+          'community',
+        ])
         .optional(),
       previous_key: key.optional(),
       page_key: key,
       game_available: z.boolean(),
+      is_article: z.boolean().optional(),
       scrolled: z.boolean(),
     })
     .refine(v => v.active_ms <= v.visible_ms),
@@ -113,6 +133,7 @@ export const telemetrySchemas = {
       'game_guide',
       'game_list',
       'game_replay',
+      'featured',
     ]),
     target_key: key.optional(),
     result_count: count.optional(),
@@ -124,6 +145,9 @@ export const telemetryPropertyKeys = [
   ...new Set([
     ...Object.keys(common),
     'game_available',
+    'is_article',
+    'kind',
+    'feature',
     'scrolled',
     'start_kind',
     'snapshot_seq',
@@ -163,6 +187,8 @@ export const telemetryPropertyKeys = [
 ];
 export type TelemetryRow = {
   visitId?: string;
+  utmSource?: string;
+  utmMedium?: string;
   eventId: string;
   eventName: string;
   createdAt: Date | string;
@@ -183,9 +209,12 @@ export class TelemetryCapacityError extends Error {}
 export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptions) {
   if (rows.length > TELEMETRY_MAX_EVENTS) throw new TelemetryCapacityError();
   const latest = new Map<string, TelemetryRow>();
+  const timeline: TelemetryRow[] = [];
+  const pageView = z.object(common);
   let invalidEvents = 0;
   for (const row of rows) {
-    const schema = telemetrySchemas[row.eventName as keyof typeof telemetrySchemas];
+    const pv = row.eventName === 'pageview';
+    const schema = pv ? pageView : telemetrySchemas[row.eventName as keyof typeof telemetrySchemas];
     const parsed = schema?.safeParse(row.properties);
     if (!parsed?.success || (parsed.data.synthetic ? !parsed.data.run_id : !!parsed.data.run_id)) {
       invalidEvents++;
@@ -194,10 +223,12 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
     const p = parsed.data as Record<string, any>;
     if (
       p.synthetic !== options.synthetic ||
-      (options.accessType && p.access_type !== options.accessType) ||
+      (!pv && options.accessType && p.access_type !== options.accessType) ||
       (options.runId && p.run_id !== options.runId)
     )
       continue;
+    timeline.push({ ...row, properties: p });
+    if (pv) continue;
     const identity = [
       row.eventName,
       p.synthetic,
@@ -291,7 +322,9 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
   }));
   return {
     data,
+    behavior: summarizeBehavior(timeline, all, options.accessType),
     totals: {
+      diagnostics: all.filter(r => r.eventName === 'blog_diagnostic').length,
       exposedVisits: byVisit.filter(v => v.exposed).length,
       participatingVisits: byVisit.filter(v => v.rounds > 0).length,
       replayingVisits: byVisit.filter(v => v.rounds > 1).length,

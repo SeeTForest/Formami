@@ -63,7 +63,7 @@ describe('getWebsiteStats default bounce path', () => {
 
     expect(query).toContain('t.c = 1 and t.has_custom_event = 0');
     expect(query).toContain(
-      "coalesce(website_event.event_name, '') not in ('page_summary', 'game_round_summary', 'game_config_summary')",
+      "coalesce(website_event.event_name, '') not in ('page_summary', 'game_round_summary', 'game_config_summary', 'blog_diagnostic')",
     );
     expect(query).not.toContain('left join (');
   });
@@ -78,7 +78,7 @@ describe('getWebsiteStats default bounce path', () => {
     expect(query).toContain('from website_event_stats_hourly "website_event"');
     expect(query).toContain('sumIf(1, t.c = 1 and t.has_custom_event = 0) as "bounces"');
     expect(query).toContain(
-      "arrayExists(name -> name not in ('page_summary', 'game_round_summary', 'game_config_summary'), event_name)",
+      "arrayExists(name -> name not in ('page_summary', 'game_round_summary', 'game_config_summary', 'blog_diagnostic'), event_name)",
     );
     expect(query).not.toContain('left join (');
   });

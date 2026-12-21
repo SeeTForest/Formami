@@ -3,6 +3,7 @@ export const PASSIVE_EVENT_NAMES = [
   'page_summary',
   'game_round_summary',
   'game_config_summary',
+  'blog_diagnostic',
 ] as const;
 const namesSQL = PASSIVE_EVENT_NAMES.map(name => `'${name}'`).join(', ');
 

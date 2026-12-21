@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 const passiveSQL =
-  "coalesce(event_name, '') not in ('page_summary', 'game_round_summary', 'game_config_summary')";
+  "coalesce(event_name, '') not in ('page_summary', 'game_round_summary', 'game_config_summary', 'blog_diagnostic')";
 afterEach(() => {
   vi.resetModules();
   vi.clearAllMocks();

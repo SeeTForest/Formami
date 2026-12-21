@@ -104,7 +104,10 @@ export async function POST(request: Request) {
       return forbidden();
     }
 
-    const createdAt = timestamp !== undefined ? new Date(timestamp * 1000) : new Date();
+    const createdAt =
+      timestamp !== undefined
+        ? new Date(timestamp * 1000 + (payload.timestampOffsetMs ?? 0))
+        : new Date();
     const distinctId = truncateString(id, FIELD_LENGTH.distinctId);
 
     const { sessionId, visitId, iat, sessionDrift } = await resolveIdentifiedSession({
@@ -116,7 +119,8 @@ export async function POST(request: Request) {
       salt,
       createdAt,
       cache,
-      historical: timestamp !== undefined,
+      // Only legacy second-only imports bypass normal visit expiry.
+      historical: timestamp !== undefined && payload.timestampOffsetMs === undefined,
       claimSession: tryClaimAnonymousSession,
     });
 

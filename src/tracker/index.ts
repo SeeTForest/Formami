@@ -483,7 +483,29 @@ type MetricEntry = PerformanceEntry & {
       payload = await Promise.resolve(callback(type, payload as Payload));
     }
 
-    if (!payload) return;
+    if (!payload || trackingDisabled()) return;
+
+    if (!autoTrack && perf && type === 'event' && !payload.name) {
+      // The accepted, sanitized manual PV is the route boundary. Never hook history
+      // or clicks in this mode. The performance endpoint has no synthetic marker.
+      const data = payload.data as Payload | undefined;
+      const key = data?.page_id || payload.url;
+      if (key !== manualKey) {
+        if (flushPerformance) flushPerformance();
+        manualKey = key;
+        manualPage =
+          data?.synthetic || data?.run_id
+            ? undefined
+            : {
+                ...getPayload(),
+                url: payload.url,
+                title: payload.title,
+                referrer: payload.referrer,
+                id: payload.id,
+              };
+        if (!flushPerformance && manualPage) initPerformance();
+      }
+    }
 
     try {
       const res = await fetch(endpoint, {
@@ -579,12 +601,17 @@ type MetricEntry = PerformanceEntry & {
 
     let firstHiddenTime = getFirstHiddenTime();
 
+    const drains: (() => void)[] = [];
     const observe = (type: string, callback: (entry: MetricEntry) => void) => {
       try {
         const observer = new PerformanceObserver(list => {
           (list.getEntries() as MetricEntry[]).forEach(callback);
         });
         observer.observe({ type, buffered: true });
+        drains.push(() =>
+          (observer.takeRecords?.() as MetricEntry[] | undefined)?.forEach(callback),
+        );
+        return PerformanceObserver.supportedEntryTypes?.includes(type) === true;
       } catch {
         /* not supported */
       }
@@ -592,6 +619,7 @@ type MetricEntry = PerformanceEntry & {
 
     // TTFB
     observe('navigation', entry => {
+      if (!isInitialLoad) return;
       activationStart = entry.activationStart || 0;
       metrics.ttfb = Math.max(entry.responseStart - activationStart, 0);
     });
@@ -617,8 +645,8 @@ type MetricEntry = PerformanceEntry & {
     // CLS - session windows algorithm (gap < 1s, max 5s duration; report worst window)
     let clsSessionValue = 0;
     let clsSessionEntries: MetricEntry[] = [];
-    observe('layout-shift', entry => {
-      if (!entry.hadRecentInput) {
+    const observesCls = observe('layout-shift', entry => {
+      if (entry.startTime >= pageStartTime && !entry.hadRecentInput) {
         const lastEntry = clsSessionEntries[clsSessionEntries.length - 1];
         const firstEntry = clsSessionEntries[0];
         if (
@@ -643,7 +671,7 @@ type MetricEntry = PerformanceEntry & {
     let inpObserver: PerformanceObserver | undefined;
     const recordInteractions = (entries: PerformanceEntryList) => {
       (entries as MetricEntry[]).forEach(entry => {
-        if (entry.interactionId) {
+        if (entry.interactionId && entry.startTime >= pageStartTime) {
           const existing = interactions[entry.interactionId];
           if (!existing || entry.duration > existing) {
             interactions[entry.interactionId] = entry.duration;
@@ -702,13 +730,22 @@ type MetricEntry = PerformanceEntry & {
     const sendPerformance = () => {
       if (sent) return;
 
+      for (const drain of drains) drain();
+      if (
+        observesCls &&
+        metrics.cls === undefined &&
+        !(document as TrackerDocument).prerendering &&
+        firstHiddenTime > 0
+      )
+        metrics.cls = 0;
       applyFallbackMetrics();
       computeInp();
       metrics.duration = Math.round(performance.now() - pageStartTime);
 
       sent = true;
       if (timeoutId) clearTimeout(timeoutId);
-      send({ ...getPayload(), ...metrics }, 'performance');
+      const page = autoTrack ? getPayload() : manualPage;
+      if (page) void send({ ...page, ...metrics }, 'performance');
     };
 
     flushPerformance = () => {
@@ -751,6 +788,8 @@ type MetricEntry = PerformanceEntry & {
   let disabled = false;
   let cache: string | undefined;
   let identity = distinctId;
+  let manualPage: Payload | undefined;
+  let manualKey: unknown;
   let flushPerformance: (() => void) | undefined;
 
   if (!window.formami) {

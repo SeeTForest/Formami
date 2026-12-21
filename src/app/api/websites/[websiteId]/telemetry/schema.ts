@@ -37,6 +37,47 @@ export const telemetryResponseSchema = z.object({
       progressPct: z.number().optional(),
     }),
   ),
+  behavior: z.object({
+    visits: z.number(),
+    suspiciousVisits: z.number(),
+    tiers: z.object({
+      brief: z.number(),
+      exploring: z.number(),
+      engaged: z.number(),
+      highIntent: z.number(),
+    }),
+    sources: z.array(
+      z.object({
+        channel: z.string(),
+        domain: z.string(),
+        source: z.string(),
+        medium: z.string(),
+        visits: z.number(),
+        engagedVisits: z.number(),
+        readVisits: z.number(),
+        gameVisits: z.number(),
+        fullClearVisits: z.number(),
+        contactVisits: z.number(),
+        suspiciousVisits: z.number(),
+      }),
+    ),
+    funnels: z.array(
+      z.object({
+        name: z.string(),
+        steps: z.array(
+          z.object({
+            step: z.string(),
+            visits: z.number(),
+            lost: z.number(),
+            lostWithSignal: z.number(),
+          }),
+        ),
+      }),
+    ),
+    signals: z.array(
+      z.object({ kind: z.string(), feature: z.string(), events: z.number(), visits: z.number() }),
+    ),
+  }),
   totals: z.record(z.string(), z.number()),
   pagination: z.object({
     accessType: z.enum(['manual', 'automated', 'unknown']).optional(),

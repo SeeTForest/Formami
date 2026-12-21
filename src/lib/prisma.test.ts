@@ -263,7 +263,7 @@ describe('paged query concurrency', () => {
 test('excludeBounce does not treat technical snapshots as interactions', () => {
   const { excludeBounceQuery } = prisma.parseFilters({ excludeBounce: true });
   expect(excludeBounceQuery).toContain(
-    "coalesce(event_name, '') not in ('page_summary', 'game_round_summary', 'game_config_summary')",
+    "coalesce(event_name, '') not in ('page_summary', 'game_round_summary', 'game_config_summary', 'blog_diagnostic')",
   );
   expect(prisma.parseFilters({ excludeBounce: false }).excludeBounceQuery).toBe('');
 });

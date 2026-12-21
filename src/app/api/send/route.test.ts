@@ -827,6 +827,31 @@ describe('30-minute visit expiry', () => {
     await expect(response.json()).resolves.toMatchObject({ visitId: 'cached-visit' });
   });
 
+  test('expires live millisecond events even with a capture timestamp', async () => {
+    const timestamp = 1000000000;
+    const oldIat = Math.floor(Date.now() / 1000) - 5000;
+    const token = createToken(
+      {
+        type: CACHE_TOKEN_TYPE,
+        websiteId: WEBSITE_ID,
+        sessionId: makeComputedSessionId(WEBSITE_ID, timestamp),
+        visitId: 'cached-visit',
+        iat: oldIat,
+      },
+      secret(),
+    );
+
+    const response = await callPOST(
+      {
+        type: 'event',
+        payload: { website: WEBSITE_ID, url: '/', timestamp, timestampOffsetMs: 0 },
+      },
+      { headers: { 'x-formami-cache': token } },
+    );
+
+    await expect(response.json()).resolves.not.toMatchObject({ visitId: 'cached-visit' });
+  });
+
   test('does not expire the visit when an explicit timestamp is supplied', async () => {
     const timestamp = 1000000000;
     const oldIat = Math.floor(Date.now() / 1000) - 5000;

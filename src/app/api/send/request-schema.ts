@@ -97,6 +97,7 @@ const payloadSchema = z.object({
   ip: z.string().optional(),
   userAgent: z.string().optional(),
   timestamp: unixTimestampParam.optional(),
+  timestampOffsetMs: z.number().int().min(0).max(999).optional(),
   id: z.string().optional(),
   salt: z.string().max(100).optional(),
   browser: z.string().optional(),
