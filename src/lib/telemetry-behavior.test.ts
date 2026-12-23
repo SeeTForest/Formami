@@ -63,6 +63,112 @@ function counts(rows: TelemetryRow[], name: string) {
     .behavior.funnels.find(f => f.name === name)
     ?.steps.map(s => s.visits);
 }
+test('explicit PV survives access filtering without a summary and keeps the landing UTM', () => {
+  const first = { ...pv(1, a), utmSource: 'github', utmMedium: 'readme' };
+  const manual = { ...opts, accessType: 'manual' as const };
+  expect(summarizeTelemetry([first], manual)).toMatchObject({
+    data: [],
+    totals: { pages: 0 },
+    behavior: { visits: 1, tiers: { brief: 1 } },
+  });
+  const rows = [
+    first,
+    pv(2, b),
+    page(3, b, 'zh:notes:one', { entry_channel: 'internal', entry_domain: 'example.org' }),
+  ];
+  const result = summarizeTelemetry(rows, manual);
+  expect(result.behavior).toEqual(summarizeTelemetry(rows, opts).behavior);
+  expect(result.behavior).toMatchObject({
+    tiers: { exploring: 1 },
+    sources: [{ source: 'github', medium: 'readme', channel: 'unknown', domain: 'unknown' }],
+  });
+});
+test.each(['automated', 'unknown'] as const)(
+  'same-page events cannot reclassify a PV marked %s',
+  accessType => {
+    const first = { ...row(1, a, 'pageview', { access_type: accessType }), utmSource: 'github' };
+    const rows = [first, page(2, a, 'zh:home')];
+    const manual = summarizeTelemetry(rows, { ...opts, accessType: 'manual' });
+    expect(manual.totals.pages).toBe(1);
+    expect(manual.behavior.sources[0].source).toBe('unknown');
+    expect(manual.behavior.funnels.find(f => f.name === 'home')?.steps[0].visits).toBe(0);
+    expect(summarizeTelemetry(rows, { ...opts, accessType }).behavior).toMatchObject({
+      tiers: { brief: 1 },
+      sources: [{ source: 'github' }],
+    });
+  },
+);
+test('legacy PV requires matching access evidence on that page, visit and run', () => {
+  const first = { ...row(1, a, 'pageview', { access_type: undefined }), utmSource: 'github' };
+  const summary = page(2, a, 'zh:home');
+  const manual = { ...opts, accessType: 'manual' as const };
+  expect(summarizeTelemetry([first, summary], manual).behavior.sources[0].source).toBe('github');
+  expect(summarizeTelemetry([first], { ...opts, accessType: 'unknown' }).behavior.visits).toBe(0);
+  for (const other of [page(2, b, 'zh:home'), { ...summary, visitId: 'other' }]) {
+    expect(summarizeTelemetry([first, other], manual).behavior.sources).toMatchObject([
+      { source: 'unknown' },
+    ]);
+  }
+  const runs = [first, summary].map(r => ({
+    ...r,
+    properties: { ...r.properties, synthetic: true, run_id: randomUUID() },
+  }));
+  expect(summarizeTelemetry(runs, { ...manual, synthetic: true }).behavior.visits).toBe(1);
+});
+test('same-ms search uses sequence despite reversed event IDs and duplicate attempts', () => {
+  const search = { ...action(5, a, 'search', undefined, { action_seq: 1 }), eventId: 'z' };
+  const click = {
+    ...action(5, a, 'search_click', 'zh:notes:one', { action_seq: 2 }),
+    eventId: 'a',
+  };
+  const laterSearch = action(5, a, 'search', undefined, { action_seq: 1000000 });
+  const read = page(7, b, 'zh:notes:one', { scrolled: true });
+  const attempts = [
+    click,
+    laterSearch,
+    search,
+    { ...click, eventId: 'b' },
+    { ...search, eventId: 'y' },
+  ];
+  const rows = [...attempts, pv(6, b), read];
+  expect(counts(rows, 'search')).toEqual([1, 1, 1, 1]);
+  expect(counts([...rows].reverse(), 'search')).toEqual([1, 1, 1, 1]);
+  const report = summarizeTelemetry(rows, opts);
+  expect(report.totals.interactions).toBe(3);
+  expect(report.data.map(r => r.properties.action_seq)).toEqual(
+    expect.arrayContaining([1, 2, 1000000]),
+  );
+  expect(counts([...attempts, pv(5, b), read], 'search')).toEqual([1, 1, 0, 0]);
+  expect(counts([click, { ...click, createdAt: new Date(8) }, laterSearch], 'search')).toEqual([
+    1, 0, 0, 0,
+  ]);
+});
+test('ties without strictly increasing valid sequence within a page, visit and run stay unordered', () => {
+  const search = action(5, a, 'search', undefined, { action_seq: 2 });
+  const click = action(5, a, 'search_click', 'zh:notes:one', { action_seq: 3 });
+  expect(counts([search, { ...click, createdAt: new Date(4) }], 'search')).toEqual([1, 0, 0, 0]);
+  for (const action_seq of [undefined, 0, -1, 1.5, '1', 3, 4, 1000001]) {
+    const invalid = action(5, a, 'search', undefined, { action_seq });
+    expect(counts([invalid, click], 'search')).toEqual([1, 0, 0, 0]);
+  }
+  for (const other of [
+    action(5, a, 'search_click', 'zh:notes:one'),
+    action(5, a, 'search_click', 'zh:notes:one', { action_seq: 1000001 }),
+    action(5, b, 'search_click', 'zh:notes:one', { action_seq: 3 }),
+    { ...click, visitId: 'other' },
+  ]) {
+    expect(counts([search, other], 'search')).toEqual([1, 0, 0, 0]);
+  }
+  const runs = [search, click].map(r => ({
+    ...r,
+    properties: { ...r.properties, synthetic: true, run_id: randomUUID() },
+  }));
+  const report = summarizeTelemetry(runs, { ...opts, synthetic: true });
+  expect(report.behavior.funnels.find(f => f.name === 'search')?.steps[1].visits).toBe(0);
+  expect(
+    counts([action(5, a, 'search_empty', undefined, { action_seq: 1 }), click], 'search'),
+  ).toEqual([0, 0, 0, 0]);
+});
 test('PV time determines landing, ordered retry succeeds, article, author and continuation stay linked', () => {
   const rows = [
     { ...pv(1, a), utmSource: 'chatgpt', utmMedium: 'ai' },

@@ -354,6 +354,7 @@ try {
   // Exercise the public collector, real event_data types, UTM columns and visit grouping.
   const trace = randomUUID();
   const home = randomUUID(),
+    landing = randomUUID(),
     note = randomUUID(),
     guideRound = randomUUID();
   const capture = Math.floor(Date.now() / 1000) - 60;
@@ -372,7 +373,10 @@ try {
         payload: {
           website,
           hostname: 'example.com',
-          url: pageId === home ? '/?utm_source=chatgpt&utm_medium=ai' : '/notes/example/',
+          url:
+            pageId === home || pageId === landing
+              ? '/?utm_source=chatgpt&utm_medium=ai'
+              : '/notes/example/',
           timestamp: capture + Math.floor(offset / 1000),
           timestampOffsetMs: offset % 1000,
           name,
@@ -468,6 +472,56 @@ try {
     'access filter removes mismatched PV and events',
   );
   writeFileSync('test-results/p0p1-telemetry.json', JSON.stringify(fixture, null, 2));
+  const searchPage = randomUUID();
+  const article = randomUUID();
+  const manual = { access_type: 'manual' };
+  const windowPath = end =>
+    `${own}/telemetry?startAt=${capture * 1000 + 20000}&endAt=${capture * 1000 + end}&synthetic=true&accessType=manual&runId=${trace}`;
+  await collect(20000, landing, undefined, manual);
+  await collect(21000, searchPage, undefined, manual);
+  await collect(21001, searchPage, 'page_summary', {
+    ...pageProps,
+    page_key: 'zh:search',
+    entry_channel: 'internal',
+  });
+  const single = await request(windowPath(21000), key.key);
+  check(
+    single.data.length === 0 && single.behavior.tiers.brief === 1,
+    'explicit PV alone counts as brief',
+  );
+  const multi = await request(windowPath(22000), key.key);
+  const [source] = multi.behavior.sources;
+  check(
+    multi.behavior.tiers.exploring === 1 &&
+      source.channel === 'unknown' &&
+      source.domain === 'unknown' &&
+      source.source === 'chatgpt' &&
+      source.medium === 'ai',
+    'missing landing summary preserves first PV UTM without borrowing later attribution',
+  );
+  const resultClick = { ...click('search_click', noteKey), action_seq: 2 };
+  await collect(22000, searchPage, 'blog_interaction', resultClick);
+  await collect(22000, searchPage, 'blog_interaction', { ...click('search'), action_seq: 1 });
+  await collect(22000, searchPage, 'blog_interaction', resultClick);
+  await collect(22001, article, undefined, manual);
+  await collect(38000, article, 'page_summary', {
+    ...pageProps,
+    page_key: noteKey,
+    is_article: true,
+    scrolled: true,
+    active_ms: 15000,
+    visible_ms: 15500,
+    depth_pct: 65,
+  });
+  const ordered = await request(windowPath(39000), key.key);
+  check(
+    ordered.totals.interactions === 2 &&
+      ordered.data.some(r => r.properties.action_seq === 2) &&
+      ordered.behavior.funnels
+        .find(f => f.name === 'search')
+        .steps.every(step => step.visits === 1),
+    'same-ms search sequence survives collection, reversed delivery, retry and query',
+  );
   await request(`/api/me/api-keys/${key.id}`, token, 200, 'DELETE');
   await request(query, key.key, 401);
   success = true;

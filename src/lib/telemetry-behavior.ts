@@ -60,7 +60,7 @@ function rapidTraversal(notes: { at: number; key: string }[]) {
 }
 
 // Keep the earliest evidence for each prerequisite, never just the last attempt.
-// Ties cannot prove an ordering. The latest page snapshot supplies labels only.
+// The latest page snapshot supplies labels only.
 function inspect(rows: TelemetryRow[], pages: Map<string, Props>) {
   const stages = { home: 0, search: 0, continueReading: 0, author: 0, game: 0, gameGuide: 0 };
   const reached = (name: Path, n: number) => {
@@ -79,7 +79,22 @@ function inspect(rows: TelemetryRow[], pages: Map<string, Props>) {
   const signals = new Map<string, { kind: string; feature: string; events: number }>();
   const actions = new Set<string>();
   const diagnosed = new Set<string>();
-  for (const row of rows) {
+  // A click can sort before its search by event ID. Index the first delivery of
+  // each action in this visit before evaluating same-millisecond search pairs.
+  const searchSequences = new Map<string, number>();
+  const events = rows.filter(row => {
+    if (row.eventName !== 'blog_interaction') return true;
+    const p = row.properties;
+    const actionId = String(p.action_id);
+    if (actions.has(actionId)) return false;
+    actions.add(actionId);
+    if (p.action === 'search' && typeof p.action_seq === 'number') {
+      const key = `${p.page_id}|${time(row)}`;
+      searchSequences.set(key, Math.min(searchSequences.get(key) ?? Infinity, p.action_seq));
+    }
+    return true;
+  });
+  for (const row of events) {
     const t = time(row);
     const mark = (key: string) => {
       if (!times.has(key)) times.set(key, t);
@@ -153,9 +168,6 @@ function inspect(rows: TelemetryRow[], pages: Map<string, Props>) {
       continue;
     }
     if (row.eventName === 'blog_interaction') {
-      const actionId = String(p.action_id);
-      if (actions.has(actionId)) continue;
-      actions.add(actionId);
       action = true;
       switch (p.action) {
         case 'featured':
@@ -170,12 +182,16 @@ function inspect(rows: TelemetryRow[], pages: Map<string, Props>) {
           reached('search', 1);
           mark(`search:${id}`);
           break;
-        case 'search_click':
-          if (after(`search:${id}`) && target) {
+        case 'search_click': {
+          const seq = searchSequences.get(`${id}|${t}`);
+          const ordered =
+            seq !== undefined && typeof p.action_seq === 'number' && seq < p.action_seq;
+          if (target && (after(`search:${id}`) || ordered)) {
             reached('search', 2);
             mark(`searchTarget:${target}`);
           }
           break;
+        }
         case 'profile':
           if (onArticle && target) mark(`profileTarget:${target}`);
           break;
@@ -258,17 +274,17 @@ export function summarizeBehavior(
   const pages = new Map(
     latest.filter(r => r.eventName === 'page_summary').map(r => [page(r), r.properties]),
   );
-  const attributed =
+  const confirmedPages =
     accessType && new Set(timeline.filter(r => r.eventName !== 'pageview').map(page));
   const visits = new Map<string, TelemetryRow[]>();
   let suspiciousVisits = 0;
   for (const r of timeline.sort((a, b) => time(a) - time(b))) {
-    if (
-      !r.visitId ||
-      r.eventName === 'game_config_summary' ||
-      (attributed && !attributed.has(page(r)))
-    )
-      continue;
+    if (!r.visitId || r.eventName === 'game_config_summary') continue;
+    if (confirmedPages && r.eventName === 'pageview') {
+      // Only legacy PV without an explicit classification need same-page evidence.
+      const declared = r.properties.access_type;
+      if (declared === undefined ? !confirmedPages.has(page(r)) : declared !== accessType) continue;
+    }
     const key = visit(r);
     const list = visits.get(key) ?? [];
     list.push(r);

@@ -12,12 +12,14 @@ const key = z
   .max(120)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,119}$/);
 const sound = z.enum(['felt-piano', 'handpan', 'cosmic-tide', 'warm-drops']);
+const accessType = z.enum(['manual', 'automated', 'unknown']);
 const common = {
-  access_type: z.enum(['manual', 'automated', 'unknown']).default('unknown'),
+  access_type: accessType.default('unknown'),
   page_id: uuid,
   synthetic: z.boolean(),
   run_id: uuid.optional(),
 };
+const pageView = z.object({ ...common, access_type: accessType.optional() });
 const snapshot = { ...common, snapshot_seq: sequence };
 export const telemetrySchemas = {
   blog_diagnostic: z.object({
@@ -114,6 +116,8 @@ export const telemetrySchemas = {
   blog_interaction: z.object({
     ...common,
     action_id: uuid,
+    // Bad optional ordering evidence must not discard an otherwise valid action.
+    action_seq: sequence.optional().catch(undefined),
     round_id: uuid.optional(),
     action: z.enum([
       'search',
@@ -179,6 +183,7 @@ export const telemetryPropertyKeys = [
     'guide_opened',
     'config_seq',
     'action_id',
+    'action_seq',
     'action',
     'target_key',
     'result_count',
@@ -210,7 +215,6 @@ export function summarizeTelemetry(rows: TelemetryRow[], options: TelemetryOptio
   if (rows.length > TELEMETRY_MAX_EVENTS) throw new TelemetryCapacityError();
   const latest = new Map<string, TelemetryRow>();
   const timeline: TelemetryRow[] = [];
-  const pageView = z.object(common);
   let invalidEvents = 0;
   for (const row of rows) {
     const pv = row.eventName === 'pageview';
