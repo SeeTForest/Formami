@@ -1434,6 +1434,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/websites/{websiteId}/behavior-explorer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Analyze latest object snapshots or ordered visit funnels
+     * @description Read-only PostgreSQL analysis with website event row permission. Half-open millisecond interval up to 366 days. At most 20,000 selected events before access and sample filters. Up to 100 groups and 100 object examples. No raw identifiers in object examples.
+     */
+    post: operations['exploreWebsiteBehavior'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/websites/{websiteId}/breakdown': {
     parameters: {
       query?: never;
@@ -13722,6 +13742,165 @@ export interface operations {
            *       }
            *     }
            */
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  exploreWebsiteBehavior: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Website ID. */
+        websiteId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @enum {string} */
+          accessType: 'all' | 'manual' | 'automated' | 'unknown';
+          config: {
+            denominator?: string;
+            /** @description Replay duration in milliseconds. */
+            duration?: string;
+            durationUnit?: string;
+            groupBy: string[];
+            lookup?: {
+              event: string;
+              key: string;
+              sequence: string;
+            };
+            /** @enum {string} */
+            mode: 'objects' | 'funnel';
+            numerator?: string;
+            objectKeys: string[];
+            sequence?: string;
+            steps: {
+              allowSame?: boolean;
+              conditions: {
+                field: string;
+                /** @enum {string} */
+                op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists' | 'missing';
+                otherField?: string;
+                value?: string;
+              }[];
+              event: string;
+              firstBy?: string;
+              /** @description Whether records must match all filters or any filter. */
+              match?: {
+                field: string;
+                previousField: string;
+                step: number;
+              };
+            }[];
+          };
+          /** @description End of the date range as a Unix timestamp in milliseconds. */
+          endAt: number;
+          /** @enum {string} */
+          sample: 'natural' | 'marked' | 'all';
+          /** @description Start of the date range as a Unix timestamp in milliseconds. */
+          startAt: number;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful response. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            details: {
+              denominator: number | null;
+              dimensions: (string | null)[];
+              /** @description Replay duration in milliseconds. */
+              duration: number | null;
+              index: number;
+              numerator: number | null;
+              snapshots: number;
+            }[];
+            groupCount: number;
+            groups: {
+              /** @description Number of matching records. */
+              count: number;
+              dimensions: (string | null)[];
+              distribution: number[];
+              durationCount: number;
+              durationMean: number | null;
+              repeatVisits: number;
+              steps: number[];
+              /** @description Visit counts for the selected period. */
+              visits: number;
+            }[];
+            quality: {
+              conflicts: number;
+              limited: boolean;
+              missingKeys: number;
+              rows: number;
+              unknownAccess: number;
+              unmarked: number;
+            };
+            total: {
+              /** @description Number of matching records. */
+              count: number;
+              dimensions: (string | null)[];
+              distribution: number[];
+              durationCount: number;
+              durationMean: number | null;
+              repeatVisits: number;
+              steps: number[];
+              /** @description Visit counts for the selected period. */
+              visits: number;
+            };
+          };
+        };
+      };
+      /** @description Successful response. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Successful response. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
           'application/json': components['schemas']['ApiError'];
         };
       };

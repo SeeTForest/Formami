@@ -1,0 +1,256 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  width: 100%;
+  font-size: 14px;
+  color: var(--zen-fg);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.root :is(h3, p) {
+  margin: 0;
+}
+.root p,
+.root small {
+  color: var(--zen-fg-muted);
+  font-size: 13px;
+}
+.root [role="alert"] {
+  color: var(--zen-status-error);
+}
+.root label,
+.block,
+.card,
+.results {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+.root label {
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.root .check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.root input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--zen-primary);
+}
+.root :where(input:not([type="checkbox"]), select, button) {
+  font: inherit;
+  color: var(--zen-fg);
+  background: var(--zen-surface);
+  border: 1px solid var(--zen-border-strong);
+  padding: 7px 10px;
+  min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 7px;
+}
+.root :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.root button,
+.root select,
+.root summary {
+  cursor: pointer;
+}
+.root button {
+  font-size: 13px;
+  font-weight: 500;
+}
+.root button:hover:not(:disabled) {
+  background: var(--zen-interactive-bg-hover);
+}
+.root :is(input, select, button):focus-visible {
+  outline: 2px solid var(--zen-focus-ring);
+  outline-offset: 1px;
+}
+.root :disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.root .primary,
+.root .primary:hover:not(:disabled) {
+  background: var(--zen-primary);
+  color: var(--zen-primary-fg);
+  border-color: var(--zen-primary);
+  padding-inline: 22px;
+  font-weight: 600;
+}
+.root .primary:hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+.line,
+.switcher {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.line {
+  justify-content: space-between;
+}
+.line > label {
+  flex: 1 1 145px;
+}
+.line > strong {
+  align-self: center;
+}
+.switcher {
+  gap: 3px;
+  background: var(--zen-surface-sunken);
+  border-radius: 9px;
+  padding: 3px;
+}
+.switcher button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--zen-fg-muted);
+}
+.switcher button[aria-pressed="true"] {
+  color: var(--zen-fg);
+  background: var(--zen-surface);
+  border-color: var(--zen-border);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+.switcher + label {
+  max-width: 310px;
+  flex-basis: 200px;
+}
+.grid,
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+}
+.block,
+.card,
+.metrics > div {
+  padding: 16px;
+  border: 1px solid var(--zen-border);
+  border-radius: 10px;
+}
+.card {
+  background: var(--zen-surface-sunken);
+}
+.results {
+  border-top: 1px solid var(--zen-border);
+  padding-top: 22px;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 10px;
+}
+.metrics > div {
+  color: var(--zen-fg-muted);
+  font-size: 13px;
+}
+.metrics b {
+  display: block;
+  color: var(--zen-fg);
+  font-size: 22px;
+  line-height: 1.6;
+  font-weight: 600;
+}
+.results small {
+  display: inline-block;
+  padding: 1px 6px;
+  background: var(--zen-interactive-bg-hover);
+  border-radius: 4px;
+}
+.bar {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) 4fr minmax(94px, 1fr);
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.bar span:last-child {
+  text-align: end;
+}
+.results progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--zen-primary);
+}
+.scroll {
+  max-height: 440px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--zen-border);
+}
+.results table {
+  border-collapse: collapse;
+  width: 100%;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.results th,
+.results td {
+  text-align: end;
+  padding: 10px 14px;
+}
+.results th {
+  font-weight: 500;
+}
+.results thead {
+  position: sticky;
+  top: 0;
+  background: var(--zen-surface-sunken);
+}
+.results tr + tr {
+  border-top: 1px solid var(--zen-border);
+}
+.results :is(td, th):first-child {
+  text-align: start;
+}
+.results tbody tr:hover {
+  background: var(--zen-interactive-bg-hover);
+}
+.rules {
+  max-width: 360px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--zen-fg-muted);
+  font-weight: 400;
+  line-height: 1.5;
+}
+.results td progress {
+  width: 80px;
+}
+.results summary {
+  font-weight: 600;
+}
+.results details p {
+  margin-block: 8px;
+}
+@media (max-width: 600px) {
+  .line > label {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .card,
+  .block {
+    padding: 12px;
+  }
+  .bar {
+    gap: 5px;
+    font-size: 12px;
+  }
+}
